@@ -1,0 +1,31 @@
+# --- Swift / SPM ---
+/.build
+/Packages
+xcuserdata/
+DerivedData/
+.swiftpm/configuration/registries.json
+.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
+.netrc
+# Package.resolved is tracked so CI and contributors resolve identical dependency versions.
+
+# --- VS Code ---
+.vscode/
+*.code-workspace
+
+# --- Emacs ---
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+auto-save-list
+tramp
+.\#*
+
+# --- Project ---
+/Logs
+*.app
+.agent-shell/
+
+# --- macOS ---
+.DS_Store
