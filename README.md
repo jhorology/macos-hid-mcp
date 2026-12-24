@@ -1,41 +1,43 @@
 # macos-hid-mcp
 
-macOS に接続された HID デバイスを、Model Context Protocol（MCP）経由で AI から調べるためのローカル MCP サーバーです。
+English | [日本語](README.ja.md)
 
-HID デバイス用のライブラリやドライバーを開発するときは、「Report Descriptor を読む → 実機を操作する → 届いたバイト列を見比べる」という作業を何度も繰り返します。この MCP サーバーを使うと、その繰り返しを AI が自分で進められます。たとえば AI が「ダイヤルを右に回してください」と頼んでから `capture_input` を呼び、届いたレポートを Descriptor に沿ってデコードした値で確認できます。
+A local Model Context Protocol (MCP) server that lets AI inspect HID devices connected to a Mac.
 
-`IOHIDManager` / `IOHIDDevice` を直接使うので、外部の HID ライブラリは要りません。接続方式は標準入出力（stdio）に対応しています。
+When you develop a library or driver for an HID device, you keep repeating the same loop: read the report descriptor, operate the device, and compare the bytes that arrive. With this MCP server, the AI can run that loop itself. For example, it can ask you to "rotate the dial to the right", call `capture_input`, and read the incoming reports as field values decoded with the report descriptor.
 
-## 動作環境
+It uses `IOHIDManager` / `IOHIDDevice` directly, so no external HID library is needed. It communicates over standard input/output (stdio).
 
-- macOS 15 以降
-- Swift 6.2.3 以降
+## Requirements
+
+- macOS 15 or later
+- Swift 6.2.3 or later
 - Swift Package Manager
-- stdio 接続に対応した MCP クライアント
+- An MCP client that supports stdio servers
 
-## ビルドとインストール
+## Build and install
 
 ```sh
 ./install.sh
 ```
 
-リリースビルドと `strip` を行い、`~/.local/bin/macos-hid-mcp` にインストールします。インストール先は `INSTALL_DIR` で変更できます。開発中は `swift run macos-hid-mcp` でも起動できます。
+This builds a release binary, strips it, and installs it to `~/.local/bin/macos-hid-mcp`. Set `INSTALL_DIR` to install somewhere else. During development you can also start the server with `swift run macos-hid-mcp`.
 
-## 起動オプション
+## Command-line options
 
-| オプション | 説明 |
+| Option | Description |
 | --- | --- |
-| `--allow-write` | `write_feature_report` / `write_output_report` を有効にする。指定しない場合、この2つのツールは登録されず、AI からは見えない |
+| `--allow-write` | Enables `write_feature_report` and `write_output_report`. Without it, these two tools are not registered and the AI cannot see them. |
 
-デバイスへの書き込みはデバイスの状態を変えるので、既定では無効です。
+Writing to a device changes its state, so it is disabled by default.
 
-## MCP クライアントの設定
+## MCP client configuration
 
 ### Claude Code
 
 ```sh
 claude mcp add macos-hid-mcp -- "$HOME/.local/bin/macos-hid-mcp"
-# 書き込みも許可する場合
+# To allow writes as well
 claude mcp add macos-hid-mcp -- "$HOME/.local/bin/macos-hid-mcp" --allow-write
 ```
 
@@ -44,7 +46,7 @@ claude mcp add macos-hid-mcp -- "$HOME/.local/bin/macos-hid-mcp" --allow-write
 ```toml
 [mcp_servers.macos-hid-mcp]
 command = "/Users/yourname/.local/bin/macos-hid-mcp"
-args = []  # 書き込みも許可する場合は ["--allow-write"]
+args = []  # ["--allow-write"] to allow writes
 ```
 
 ### Claude Desktop
@@ -62,56 +64,56 @@ args = []  # 書き込みも許可する場合は ["--allow-write"]
 }
 ```
 
-## macOS の権限
+## macOS permissions
 
-Input Report を読むには、多くのデバイスで **入力監視（Input Monitoring）** の許可が必要です。許可を求められるのはこの MCP サーバーではなく、サーバーを起動したアプリ（Terminal、iTerm、Claude Desktop など）です。
+Reading input reports from many devices requires **Input Monitoring** permission. macOS asks for it on behalf of the app that launched the server (Terminal, iTerm, Claude Desktop, and so on), not the MCP server itself.
 
-「システム設定」>「プライバシーとセキュリティ」>「入力監視」でそのアプリを許可し、アプリを再起動してください。権限がないときに `IOHIDDeviceOpen` などが返す `kIOReturnNotPermitted` は、この手順を説明するツールエラーとして返します。
+Allow that app in System Settings > Privacy & Security > Input Monitoring, then restart the app. If `IOHIDDeviceOpen` or another call returns `kIOReturnNotPermitted`, the server returns a tool error that explains these steps.
 
-## 安全のための制限
+## Safety limits
 
-- **キーボードとキーパッドは読み書きできません**。Generic Desktop / Keyboard（`0x01`/`0x06`）と Keypad（`0x01`/`0x07`）の Usage を持つデバイスは、`list_devices` に `blocked_reason` 付きで表示されますが、`read_feature_report`、`capture_input`、書き込み系のツールはエラーになります。このサーバーがキーロガーとして使われないようにするためです。Descriptor は読めます。
-- **書き込み系のツールは `--allow-write` を付けたときだけ使えます**。
-- `capture_input` の待ち時間は最大 60 秒、記録時間は最大 30 秒です。MCP クライアントのツールタイムアウトに引っかからないよう、サーバー側で上限を決めています。
+- **Keyboards and keypads cannot be read or written.** Devices with the Generic Desktop / Keyboard (`0x01`/`0x06`) or Keypad (`0x01`/`0x07`) usage appear in `list_devices` with a `blocked_reason`, but `read_feature_report`, `capture_input`, and the write tools return an error for them. This keeps the server from being used as a keylogger. Their descriptors can still be read.
+- **The write tools are available only with `--allow-write`.**
+- `capture_input` waits at most 60 seconds for the first report and records for at most 30 seconds. The server enforces these limits so that calls stay within MCP client tool timeouts.
 
-## MCP ツール
+## MCP tools
 
 ### `list_devices`
 
-接続中の HID デバイスを一覧取得します。
+Lists connected HID devices.
 
-| 引数 | 型 | 説明 |
+| Argument | Type | Description |
 | --- | --- | --- |
-| `vendor_id` | integer | Vendor ID で絞り込む |
-| `product_id` | integer | Product ID で絞り込む |
-| `usage_page` | integer | Usage Page で絞り込む（デバイスが持つ Usage のいずれかに一致すればよい） |
-| `usage` | integer | Usage で絞り込む |
+| `vendor_id` | integer | Filter by vendor ID |
+| `product_id` | integer | Filter by product ID |
+| `usage_page` | integer | Filter by usage page (matches if any of the device's usages match) |
+| `usage` | integer | Filter by usage |
 
-各デバイスには `device_id`（IORegistry の Entry ID）、`vendor_id`、`product_id`、`product`、`transport`、`primary_usage`、`usages`、`max_*_report_size` が入っています。`device_id` はデバイスを接続し直すと変わります。
+Each device includes `device_id` (its IORegistry entry ID), `vendor_id`, `product_id`, `product`, `transport`, `primary_usage`, `usages`, and `max_*_report_size`. The `device_id` changes when the device reconnects.
 
-参考までに、Surface Dial は VID `0x045E` / PID `0x091B` で、`Generic Desktop:System Multi-Axis Controller`（`0x01`/`0x0E`）として見えます。
+For reference, the Surface Dial appears with VID `0x045E` / PID `0x091B` as `Generic Desktop:System Multi-Axis Controller` (`0x01`/`0x0E`).
 
 ### `get_descriptor`
 
-Report Descriptor の生データ（`raw_hex`）と、パースしたレイアウト表（`reports`）を返します。
+Returns the raw report descriptor (`raw_hex`) and a parsed layout table (`reports`).
 
-| 引数 | 型 | 必須 | 説明 |
+| Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `device_id` | integer | はい | `list_devices` の `device_id` |
-| `include_raw` | boolean | いいえ | 生データを含めるか（既定 `true`） |
+| `device_id` | integer | Yes | `device_id` from `list_devices` |
+| `include_raw` | boolean | No | Include the raw descriptor (default `true`) |
 
-`reports` には、レポートの種類（input / output / feature）と Report ID ごとに、各フィールドの `bit_offset`（Report ID のバイトは含まない）、`report_size`、`report_count`、`flags`（`Data,Var,Rel` など）、論理値の範囲、Usage、Collection の階層が入っています。
+For each report type (input / output / feature) and report ID, `reports` lists every field with its `bit_offset` (excluding the report ID byte), `report_size`, `report_count`, `flags` (such as `Data,Var,Rel`), logical range, usages, and collection path.
 
 ### `read_feature_report`
 
-指定した Report ID の Feature Report の現在値を読み、Descriptor に沿ってデコードします。
+Reads the current value of a feature report and decodes it with the descriptor.
 
-| 引数 | 型 | 必須 | 説明 |
+| Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `device_id` | integer | はい | デバイス |
-| `report_id` | integer | はい | Report ID（Descriptor が Report ID を使わない場合は 0） |
+| `device_id` | integer | Yes | Device |
+| `report_id` | integer | Yes | Report ID (0 if the descriptor does not use report IDs) |
 
-戻り値の例（Surface Dial の Report ID 1）:
+Example result (Surface Dial, report ID 1):
 
 ```json
 {
@@ -130,18 +132,18 @@ Report Descriptor の生データ（`raw_hex`）と、パースしたレイア�
 
 ### `capture_input`
 
-Input Report を記録します。最初のレポートが届くまで `wait_for_first_ms` だけ待ち、届いた時点から `duration_ms` が経つか、`max_packets` 件に達するまで記録します。ユーザーが操作を始めるのが遅れても、取りこぼしません。
+Records input reports. It waits up to `wait_for_first_ms` for the first report, then records until `duration_ms` has passed since that report or `max_packets` is reached. Nothing is missed if the user is slow to start operating the device.
 
-| 引数 | 型 | 既定値 | 説明 |
+| Argument | Type | Default | Description |
 | --- | --- | --- | --- |
-| `device_id` | integer | （必須） | デバイス |
-| `wait_for_first_ms` | integer | 10000 | 最初のレポートを待つ時間（最大 60000） |
-| `duration_ms` | integer | 3000 | 最初のレポートからの記録時間（最大 30000） |
-| `max_packets` | integer | 100 | 返すパケットの上限（まとめた後の件数、最大 1000） |
-| `include_raw` | boolean | false | 各レポートを 16 進でも返す |
-| `changes_only` | boolean | false | 直前のレポートから変わった値と、0 以外の相対値だけを返す |
+| `device_id` | integer | (required) | Device |
+| `wait_for_first_ms` | integer | 10000 | How long to wait for the first report (max 60000) |
+| `duration_ms` | integer | 3000 | Recording time after the first report (max 30000) |
+| `max_packets` | integer | 100 | Maximum packets to return, counted after merging (max 1000) |
+| `include_raw` | boolean | false | Also return each report as hex |
+| `changes_only` | boolean | false | Return only values that changed from the previous report, plus non-zero relative values |
 
-連続して届いた同じ内容のレポートは 1 件にまとめ、`repeat` に件数を入れます。戻り値の例:
+Identical consecutive reports are merged into one entry, with the count in `repeat`. Example result:
 
 ```json
 {
@@ -156,32 +158,32 @@ Input Report を記録します。最初のレポートが届くまで `wait_for
 }
 ```
 
-1件も届かなかった場合は `"started": false` と、考えられる原因を書いた `note` を返します。同じ Usage 名のフィールドが複数あるときは、`"Haptics:Waveform List > Ordinal:3"` のように Collection 名を前に付けて区別します。
+If no report arrives, the result has `"started": false` and a `note` with likely causes. When several fields share a usage name, the collection name is prefixed to tell them apart, as in `"Haptics:Waveform List > Ordinal:3"`.
 
-### `write_feature_report` / `write_output_report`（`--allow-write` のときのみ）
+### `write_feature_report` / `write_output_report` (only with `--allow-write`)
 
-| 引数 | 型 | 必須 | 説明 |
+| Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `device_id` | integer | はい | デバイス |
-| `report_id` | integer | はい | Report ID |
-| `data_hex` | string | はい | Report ID を除いたデータ（例: `"01 ff 00"`、`"0x01,0xff"`） |
+| `device_id` | integer | Yes | Device |
+| `report_id` | integer | Yes | Report ID |
+| `data_hex` | string | Yes | Payload without the report ID byte (for example `"01 ff 00"` or `"0x01,0xff"`) |
 
-Report ID が 0 以外のときは、サーバーが先頭に Report ID のバイトを付けて送ります。
+When the report ID is not 0, the server prepends the report ID byte before sending.
 
-## 動作確認用のプロンプト
+## Example prompts
 
-| 確認内容 | プロンプト例 |
+| What to check | Example prompt |
 | --- | --- |
-| デバイス一覧 | macos-hid-mcp でつながっている HID デバイスを一覧表示して |
-| Descriptor | Surface Dial の Report Descriptor を読んで、Input Report の各ビットの意味を表にして |
-| 入力の観測 | Surface Dial の `capture_input` を呼んで。呼ぶ前に、右に回すよう私に伝えて |
-| Feature の確認 | Surface Dial の Feature Report をすべて読んで、ハプティクス関係の現在値を説明して |
+| Device list | List the HID devices connected through macos-hid-mcp. |
+| Descriptor | Read the Surface Dial's report descriptor and make a table of what each bit of its input report means. |
+| Input capture | Call `capture_input` on the Surface Dial. Before calling it, tell me to rotate the dial to the right. |
+| Feature reports | Read all of the Surface Dial's feature reports and explain the current haptics settings. |
 
-## ログ
+## Logs
 
-ログは標準エラー出力と `~/Library/Logs/macos-hid-mcp/server.log` に出力されます。標準出力は MCP の JSON-RPC メッセージに使います。
+Logs go to standard error and to `~/Library/Logs/macos-hid-mcp/server.log`. Standard output carries the MCP JSON-RPC messages.
 
-## 開発
+## Development
 
 ```sh
 swift build
@@ -190,24 +192,24 @@ swift format --in-place --recursive Sources Tests
 swift format lint --recursive Sources Tests
 ```
 
-### ソース構成
+### Source layout
 
-| ファイル | 役割 |
+| File | Role |
 | --- | --- |
-| `Sources/macos-hid-mcp/main.swift` | サーバーの起動、起動オプション、ログ設定 |
-| `Sources/macos-hid-mcp/HIDTools.swift` | ツールの登録、引数の検証、レスポンスの生成 |
-| `Sources/macos-hid-mcp/HIDService.swift` | IOKit（IOHIDManager / IOHIDDevice）を使う実装、Input Report の記録 |
-| `Sources/macos-hid-mcp/HIDModels.swift` | デバイス情報・記録結果などの型、エラー、キーボードを拒否する判定 |
-| `Sources/HIDDescriptor/ReportDescriptor.swift` | Report Descriptor のパーサー（IOKit に依存しない） |
-| `Sources/HIDDescriptor/ReportDecoder.swift` | レポートのバイト列をフィールドの値に変換する |
-| `Sources/HIDDescriptor/UsageNames.swift` | HID Usage Tables の一部（表示名） |
-| `Sources/Utilities/SimpleFileLogHandler.swift` | swift-log 用のファイルログハンドラー |
+| `Sources/macos-hid-mcp/main.swift` | Server startup, command-line options, logging setup |
+| `Sources/macos-hid-mcp/HIDTools.swift` | Tool registration, argument validation, response building |
+| `Sources/macos-hid-mcp/HIDService.swift` | IOKit (IOHIDManager / IOHIDDevice) implementation and input report recording |
+| `Sources/macos-hid-mcp/HIDModels.swift` | Device info and capture result types, errors, keyboard blocking |
+| `Sources/HIDDescriptor/ReportDescriptor.swift` | Report descriptor parser (no IOKit dependency) |
+| `Sources/HIDDescriptor/ReportDecoder.swift` | Converts report bytes into field values |
+| `Sources/HIDDescriptor/UsageNames.swift` | A subset of the HID Usage Tables (display names) |
+| `Sources/Utilities/SimpleFileLogHandler.swift` | File log handler for swift-log |
 
-`HIDDescriptor` は IOKit に依存しないので、実機なしでテストできます。ツールのテストでは `HIDProviding` のモックを使っています。
+`HIDDescriptor` does not depend on IOKit, so it can be tested without hardware. The tool tests use a mock of `HIDProviding`.
 
-## 未対応・今後の課題
+## Not yet supported
 
-- Report Descriptor の Designator / String / Delimiter の各 Item と、Long Item（読み飛ばしています）
-- 32 ビットを超えるフィールドのデコード
-- 拡張 Usage を値に持つフィールド（例: `Auto Trigger Associated Control` の `0x00010037`）を Usage 名として表示すること
-- Usage 名の表は一部の Page だけです。表にない Usage は `Page:0xXXXX` の形で表示します
+- Designator, String, and Delimiter items, and long items (skipped) in report descriptors
+- Decoding fields wider than 32 bits
+- Showing usage names for fields whose values are extended usages (for example `0x00010037` in `Auto Trigger Associated Control`)
+- The usage name table covers only some pages. Usages not in the table appear as `Page:0xXXXX`.
