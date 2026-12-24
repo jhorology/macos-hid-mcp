@@ -1,5 +1,6 @@
 import Foundation
 import HIDDescriptor
+import HIDFormat
 
 struct UsagePair: Codable, Sendable, Equatable {
   let usagePage: UInt16
@@ -71,26 +72,10 @@ struct DeviceFilter: Sendable, Equatable {
   }
 }
 
-/// 受信した Input Report 1 件（連続する同一内容はまとめる）。
-struct CapturedPacket: Sendable, Equatable {
-  /// 最初のパケットからの経過ミリ秒。
-  let timeMs: Int
-  let bytes: [UInt8]
-  var repeatCount: Int
-}
-
 struct CaptureOptions: Sendable, Equatable {
   var waitForFirstMs: Int
   var durationMs: Int
   var maxPackets: Int
-}
-
-struct CaptureResult: Sendable, Equatable {
-  let started: Bool
-  let packets: [CapturedPacket]
-  /// まとめる前のパケット数。
-  let rawPacketCount: Int
-  let truncated: Bool
 }
 
 enum HIDError: Error, Equatable, CustomStringConvertible {

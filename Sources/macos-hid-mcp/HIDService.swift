@@ -1,5 +1,6 @@
 import Foundation
 import HIDDescriptor
+import HIDFormat
 import IOKit
 import IOKit.hid
 import Synchronization

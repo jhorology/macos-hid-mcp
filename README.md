@@ -179,6 +179,70 @@ When the report ID is not 0, the server prepends the report ID byte before sendi
 | Input capture | Call `capture_input` on the Surface Dial. Before calling it, tell me to rotate the dial to the right. |
 | Feature reports | Read all of the Surface Dial's feature reports and explain the current haptics settings. |
 
+## Evaluating models (`descriptor-eval`)
+
+`descriptor-eval` scores how well an LLM understands HID report descriptors, separately for each way you might use it, so you can pick a model per use case. It is aimed at open-weight models, but works with any OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp server, vLLM, and so on).
+
+The correct answers come from this repository's parser and decoder, and the cases are generated from a seed, so nobody has to write answers by hand.
+
+### Tasks
+
+| Task | Use case | What the model gets | What it must answer |
+| --- | --- | --- | --- |
+| `layout` | Pasting a raw descriptor into a chat without MCP | Descriptor hex | Every main item: type, report ID, bit offset, size, count, flags, logical range, usages |
+| `decode` | Checking report bytes by hand, for example while writing a library | The `get_descriptor` table plus one report's bytes | The value of every element |
+| `interpret` | Normal use through MCP | A `capture_input` result | Three numeric questions: a sum counting repeats, when a value first appears, and a maximum |
+
+`layout` is the hardest: the model has to track item state and accumulate bit offsets itself. With MCP, the server does that work, so `decode` and `interpret` matter more for MCP use.
+
+Built-in descriptors (`--list`): `boot-mouse`, `boot-keyboard`, `gamepad`, `radial-controller`, `consumer-feature`, and `surface-dial` (a real 488-byte Surface Dial descriptor). `decode` and `interpret` generate `--cases` cases per descriptor (default 3), so the default run has 39 cases (`consumer-feature` has no variable input field, so it has no `interpret` cases).
+
+### Running it
+
+```sh
+# Ollama (default base URL http://localhost:11434/v1); compare two models
+swift run -c release descriptor-eval -m qwen3:8b -m gemma3:12b --verbose
+
+# LM Studio, only the MCP-related tasks, saving every prompt and answer
+swift run -c release descriptor-eval --base-url http://localhost:1234/v1 -m my-model \
+  --tasks decode,interpret --output results.json
+
+# Your own device: save raw_hex from get_descriptor to a file
+swift run -c release descriptor-eval -m qwen3:8b --descriptor-file my-device.hex
+
+# Look at a prompt, or check the harness with the built-in "oracle" model (always 100%)
+swift run descriptor-eval --show-prompt surface-dial/decode/0
+swift run descriptor-eval -m oracle
+```
+
+The summary shows the average score per task, the number of answers with no JSON in them (`unparsed`), and the total time, followed by a per-descriptor breakdown:
+
+```text
+$ swift run descriptor-eval -m oracle
+Overall                     layout    decode interpret  unparsed      time
+oracle                      100.0%    100.0%    100.0%         0        0s
+
+By descriptor: oracle
+  boot-mouse                100.0%    100.0%    100.0%
+  ...
+  consumer-feature          100.0%    100.0%         -
+  surface-dial              100.0%    100.0%    100.0%
+```
+
+### Scoring
+
+- `layout`: predicted fields are matched to the real ones by type, report ID, and bit offset. Each matched field is scored per attribute, and usages are compared as sets. Extra fields increase the denominator, so they lower the score.
+- `decode`: the fraction of correct element values, with the report ID counted as one more value.
+- `interpret`: the fraction of the three answers that are correct.
+- An answer may contain `<think>…</think>`, a ```` ```json ```` block, or surrounding prose; the first JSON value found is used. Numbers given as strings like `"0x1f"` are accepted.
+
+### Notes
+
+- Requests use `temperature: 0`. The cases are the same for the same `--seed`.
+- The longest prompt (`surface-dial/decode`) is about 12 KB, around 4–5k tokens. With Ollama, make sure the context length is large enough, for example by starting the server with `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`. Otherwise the prompt is cut off and the score drops for reasons unrelated to the model.
+- Thinking models can take minutes per case. Raise `--timeout` (default 600 seconds) if needed.
+- Whether a model uses the MCP tools well (for example, asking the user to operate the device before calling `capture_input`) is not measured. Try that in an MCP client.
+
 ## Logs
 
 Logs go to standard error and to `~/Library/Logs/macos-hid-mcp/server.log`. Standard output carries the MCP JSON-RPC messages.
@@ -199,10 +263,12 @@ swift format lint --recursive Sources Tests
 | `Sources/macos-hid-mcp/main.swift` | Server startup, command-line options, logging setup |
 | `Sources/macos-hid-mcp/HIDTools.swift` | Tool registration, argument validation, response building |
 | `Sources/macos-hid-mcp/HIDService.swift` | IOKit (IOHIDManager / IOHIDDevice) implementation and input report recording |
-| `Sources/macos-hid-mcp/HIDModels.swift` | Device info and capture result types, errors, keyboard blocking |
+| `Sources/macos-hid-mcp/HIDModels.swift` | Device info types, errors, keyboard blocking |
+| `Sources/HIDFormat/ToolOutput.swift` | Builds the tools' JSON output (shared with `descriptor-eval`) |
 | `Sources/HIDDescriptor/ReportDescriptor.swift` | Report descriptor parser (no IOKit dependency) |
 | `Sources/HIDDescriptor/ReportDecoder.swift` | Converts report bytes into field values |
 | `Sources/HIDDescriptor/UsageNames.swift` | A subset of the HID Usage Tables (display names) |
+| `Sources/descriptor-eval/` | The model evaluation tool: case generation, scoring, API client, built-in descriptors |
 | `Sources/Utilities/SimpleFileLogHandler.swift` | File log handler for swift-log |
 
 `HIDDescriptor` does not depend on IOKit, so it can be tested without hardware. The tool tests use a mock of `HIDProviding`.

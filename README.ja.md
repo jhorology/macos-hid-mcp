@@ -179,6 +179,70 @@ Report ID が 0 以外のときは、サーバーが先頭に Report ID のバ�
 | 入力の観測 | Surface Dial の `capture_input` を呼んで。呼ぶ前に、右に回すよう私に伝えて |
 | Feature の確認 | Surface Dial の Feature Report をすべて読んで、ハプティクス関係の現在値を説明して |
 
+## モデルの評価（`descriptor-eval`）
+
+`descriptor-eval` は、LLM が HID Report Descriptor をどこまで理解できるかを、使い方ごとに分けて採点するツールです。用途に合わせてモデルを選ぶために使えます。オープンウェイトのモデルを想定していますが、OpenAI 互換の API（Ollama、LM Studio、llama.cpp server、vLLM など）なら何でも使えます。
+
+正解はこのリポジトリのパーサーとデコーダーから求め、問題はシードから生成します。正解を手で書く必要はありません。
+
+### 評価する用途
+
+| タスク | 想定する使い方 | モデルに渡すもの | 答えさせるもの |
+| --- | --- | --- | --- |
+| `layout` | MCP を使わず、Descriptor の hex をチャットに貼る | Descriptor の hex | すべての Main item の種類・Report ID・ビットオフセット・サイズ・個数・フラグ・論理値の範囲・Usage |
+| `decode` | ライブラリを書くときなどに、レポートのバイト列を手で確かめる | `get_descriptor` の表と、1件のレポートのバイト列 | すべての要素の値 |
+| `interpret` | MCP 経由の普段の使い方 | `capture_input` の結果 | 数値で答える3つの質問（repeat を含めた合計、ある値が最初に現れる時刻、最大値） |
+
+いちばん難しいのは `layout` です。Item の状態の管理とビットオフセットの積み上げを、モデル自身がしなければなりません。MCP 経由ならその部分はサーバーが受け持つので、MCP での使い方には `decode` と `interpret` の結果のほうが重要です。
+
+組み込みの Descriptor（`--list` で確認できます）は、`boot-mouse`、`boot-keyboard`、`gamepad`、`radial-controller`、`consumer-feature`、`surface-dial`（Surface Dial の実機の 488 バイト）です。`decode` と `interpret` は Descriptor ごとに `--cases` 問（既定 3）を作るので、既定では全部で 39 問になります（`consumer-feature` には Variable の Input フィールドがないので、`interpret` の問題はありません）。
+
+### 実行方法
+
+```sh
+# Ollama（既定の接続先は http://localhost:11434/v1）。2つのモデルを比べる
+swift run -c release descriptor-eval -m qwen3:8b -m gemma3:12b --verbose
+
+# LM Studio で MCP に関係するタスクだけを評価し、プロンプトと回答をすべて保存する
+swift run -c release descriptor-eval --base-url http://localhost:1234/v1 -m my-model \
+  --tasks decode,interpret --output results.json
+
+# 自分のデバイスで試す。get_descriptor の raw_hex をファイルに保存して渡す
+swift run -c release descriptor-eval -m qwen3:8b --descriptor-file my-device.hex
+
+# プロンプトを確認する。組み込みの "oracle" モデル（常に 100%）で採点の仕組みを確かめる
+swift run descriptor-eval --show-prompt surface-dial/decode/0
+swift run descriptor-eval -m oracle
+```
+
+結果には、タスクごとの平均点、JSON を取り出せなかった回答の数（`unparsed`）、合計時間が表示され、その後に Descriptor ごとの内訳が続きます。
+
+```text
+$ swift run descriptor-eval -m oracle
+Overall                     layout    decode interpret  unparsed      time
+oracle                      100.0%    100.0%    100.0%         0        0s
+
+By descriptor: oracle
+  boot-mouse                100.0%    100.0%    100.0%
+  ...
+  consumer-feature          100.0%    100.0%         -
+  surface-dial              100.0%    100.0%    100.0%
+```
+
+### 採点方法
+
+- `layout`：予測したフィールドを、種類・Report ID・ビットオフセットで正解と対応付け、属性ごとに採点します。Usage は集合として比べます。余計なフィールドを出すと分母が増えるので、点が下がります。
+- `decode`：正しく答えた要素の値の割合です。Report ID も1つの値として数えます。
+- `interpret`：3問のうち正解した割合です。
+- 回答に `<think>…</think>`、```` ```json ```` のコードブロック、前後の説明文が含まれていてもかまいません。最初に見つかった JSON を使います。`"0x1f"` のような文字列で書かれた数値も受け付けます。
+
+### 注意
+
+- リクエストは `temperature: 0` で送ります。`--seed` が同じなら問題も同じです。
+- 最も長いプロンプト（`surface-dial/decode`）は約 12 KB、4〜5k トークン程度です。Ollama では、`OLLAMA_CONTEXT_LENGTH=16384 ollama serve` のように起動して、コンテキスト長を十分に取ってください。足りないとプロンプトが切れて、モデルの能力とは関係なく点が下がります。
+- 思考するモデルは、1問に数分かかることがあります。必要なら `--timeout`（既定 600 秒）を延ばしてください。
+- MCP のツールをうまく使えるか（`capture_input` を呼ぶ前にユーザーに操作を頼めるか、など）は測っていません。そこは MCP クライアントで試してください。
+
 ## ログ
 
 ログは標準エラー出力と `~/Library/Logs/macos-hid-mcp/server.log` に出力されます。標準出力は MCP の JSON-RPC メッセージに使います。
@@ -199,10 +263,12 @@ swift format lint --recursive Sources Tests
 | `Sources/macos-hid-mcp/main.swift` | サーバーの起動、起動オプション、ログ設定 |
 | `Sources/macos-hid-mcp/HIDTools.swift` | ツールの登録、引数の検証、レスポンスの生成 |
 | `Sources/macos-hid-mcp/HIDService.swift` | IOKit（IOHIDManager / IOHIDDevice）を使う実装、Input Report の記録 |
-| `Sources/macos-hid-mcp/HIDModels.swift` | デバイス情報・記録結果などの型、エラー、キーボードを拒否する判定 |
+| `Sources/macos-hid-mcp/HIDModels.swift` | デバイス情報などの型、エラー、キーボードを拒否する判定 |
+| `Sources/HIDFormat/ToolOutput.swift` | ツールの出力（JSON）の組み立て（`descriptor-eval` と共有） |
 | `Sources/HIDDescriptor/ReportDescriptor.swift` | Report Descriptor のパーサー（IOKit に依存しない） |
 | `Sources/HIDDescriptor/ReportDecoder.swift` | レポートのバイト列をフィールドの値に変換する |
 | `Sources/HIDDescriptor/UsageNames.swift` | HID Usage Tables の一部（表示名） |
+| `Sources/descriptor-eval/` | モデルの評価ツール（問題の生成、採点、API クライアント、組み込みの Descriptor） |
 | `Sources/Utilities/SimpleFileLogHandler.swift` | swift-log 用のファイルログハンドラー |
 
 `HIDDescriptor` は IOKit に依存しないので、実機なしでテストできます。ツールのテストでは `HIDProviding` のモックを使っています。
