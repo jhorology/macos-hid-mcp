@@ -229,6 +229,19 @@ By descriptor: oracle
   surface-dial              100.0%    100.0%    100.0%
 ```
 
+### Reference results
+
+Measured on 2026-12-25 with the default settings (seed 1, 39 cases), one run per model. Treat these as a rough guide, not a benchmark.
+
+| Model | Quantization | `layout` | `decode` | `interpret` | Time (39 cases) |
+| --- | --- | --- | --- | --- | --- |
+| NemoChonk-Nano-95B-A7B | EXL3 3.12 bpw | 91.7% | 100% | 100% | 499 s |
+| Qwen4-35B-A3B | EXL3 5.13 bpw | 76.6% | 100% | 100% | 180 s |
+
+- Both models are fully usable through MCP (`decode` and `interpret`).
+- They differ on `layout` (parsing raw hex without MCP). NemoChonk parsed the whole 488-byte Surface Dial descriptor without a single mistake. Its only miss was taking a Feature item (`0xB1`) for an Output item. Qwen4 often confused hex and decimal, for example reading Report Count `0x10` as 10 and Usage `0x37` (Dial) as 7, and the bit offsets after such a mistake were all off. It got 0 of the gamepad's 4 fields exactly right.
+- Qwen4 was about 2.8 times faster, mostly because NemoChonk spent minutes on the long `layout` cases.
+
 ### Scoring
 
 - `layout`: predicted fields are matched to the real ones by type, report ID, and bit offset. Each matched field is scored per attribute, and usages are compared as sets. Extra fields increase the denominator, so they lower the score.
