@@ -156,10 +156,19 @@ enum CaseGenerator {
       layout.reportType == .input && layout.fields.contains { !$0.isConstant && $0.isVariable }
     }
     guard !inputs.isEmpty else { return nil }
-    let layout = inputs[Int(rng.next() % UInt64(inputs.count))]
+    // ベンダー定義ページ以外（意味の決まった Usage）のフィールドを持つレポートを優先する。
+    let standard = inputs.filter { layout in
+      layout.fields.contains { field in
+        !field.isConstant && field.isVariable && !field.usages.isEmpty
+          && !field.usages.contains(where: isVendor)
+      }
+    }
+    let pool = standard.isEmpty ? inputs : standard
+    let layout = pool[Int(rng.next() % UInt64(pool.count))]
 
     // 少しずつ値が変わるパケット列を作る。
     var elements = ReportEncoder.randomElements(layout, rng: &rng)
+    ReportEncoder.stepRelative(&elements, layout: layout, rng: &rng)
     var packets: [CapturedPacket] = []
     var time = 0
     let count = 6 + Int(rng.next() % 7)
@@ -187,7 +196,9 @@ enum CaseGenerator {
     // 質問は数値で答えられるものに限る。
     let decoded = packets.map { packet in
       keyedValues(ReportDecoder.decode(packet.bytes, type: .input, descriptor: parsed).values)
-        .compactMap { key, value in value.value.map { (key, $0, value.relative == true) } }
+        .compactMap { key, value in
+          value.value.map { (key, $0, value.relative == true, value.usage.hasPrefix("Vendor ")) }
+        }
     }
     guard let keys = decoded.first?.map(\.0), !keys.isEmpty else { return nil }
     func series(_ key: String) -> [(time: Int, value: Int64, repeats: Int)] {
@@ -195,8 +206,12 @@ enum CaseGenerator {
         values.first { $0.0 == key }.map { (packet.timeMs, $0.1, packet.repeatCount) }
       }
     }
+    let vendorKeys = Set(decoded.first?.filter { $0.3 }.map(\.0) ?? [])
     func pick(_ candidates: [String]) -> String {
-      let pool = candidates.isEmpty ? keys : candidates
+      var pool = candidates.isEmpty ? keys : candidates
+      // ベンダー定義の値は、ほかに候補がないときだけ使う。
+      let standard = pool.filter { !vendorKeys.contains($0) }
+      if !standard.isEmpty { pool = standard }
       return pool[Int(rng.next() % UInt64(pool.count))]
     }
     // 変化のある値を優先して選ぶ。
@@ -388,6 +403,8 @@ enum Oracle {
     return jsonString(value)
   }
 }
+
+private func isVendor(_ usage: Usage) -> Bool { usage.page >= 0xFF00 }
 
 func jsonString(_ value: Value) -> String {
   let encoder = JSONEncoder()

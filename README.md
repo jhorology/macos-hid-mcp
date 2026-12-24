@@ -238,6 +238,7 @@ By descriptor: oracle
 
 ### Notes
 
+- Generated values are kept realistic so that the score reflects HID understanding rather than big-number arithmetic: wide fields stay within a 16-bit window, relative fields (such as a dial) move -3 to 3 per report, and `interpret` asks about vendor-defined fields only when nothing else is available.
 - Requests use `temperature: 0`. The cases are the same for the same `--seed`.
 - The longest prompt (`surface-dial/decode`) is about 12 KB, around 4–5k tokens. With Ollama, make sure the context length is large enough, for example by starting the server with `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`. Otherwise the prompt is cut off and the score drops for reasons unrelated to the model.
 - Thinking models can take minutes per case. Raise `--timeout` (default 600 seconds) if needed.

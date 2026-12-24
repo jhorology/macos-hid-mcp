@@ -93,3 +93,54 @@ import Testing
 }
 
 extension Double { fileprivate func isClose(to other: Double) -> Bool { abs(self - other) < 1e-9 } }
+
+@Suite("descriptor-eval case realism") struct CaseRealismTests {
+  @Test("random values stay within a 16-bit wide window") func realisticValues() throws {
+    var rng = SplitMix64(seed: 5)
+    let dial = try #require(builtinFixtures.first { $0.name == "surface-dial" })
+    let parsed = try ReportDescriptorParser.parse(dial.bytes)
+    for layout in parsed.reports {
+      let fields = ReportEncoder.valueFields(layout)
+      for field in fields {
+        let range = ReportEncoder.realisticRange(field)
+        #expect(range.upperBound - range.lowerBound <= 65_535)
+      }
+      for _ in 0..<20 {
+        let values = ReportEncoder.randomElements(layout, rng: &rng)
+        for (field, elements) in zip(fields, values) {
+          #expect(elements.allSatisfy(ReportEncoder.realisticRange(field).contains))
+        }
+      }
+    }
+  }
+
+  @Test("interpret questions avoid vendor-defined values when others exist")
+  func noVendorQuestions() throws {
+    let dial = try #require(builtinFixtures.first { $0.name == "surface-dial" })
+    let cases = try CaseGenerator.cases(
+      tasks: [.interpret],
+      fixtures: [dial],
+      casesPerFixture: 20,
+      seed: 1
+    )
+    for item in cases {
+      let questions = item.prompt.components(separatedBy: "Answer these questions:").last ?? ""
+      #expect(!questions.contains("Vendor 0x"), "\(item.id)")
+    }
+  }
+}
+
+@Suite("descriptor-eval relative values") struct RelativeValueTests {
+  @Test("relative values move a few steps per packet") func smallSteps() throws {
+    let fixture = try #require(builtinFixtures.first { $0.name == "radial-controller" })
+    let parsed = try ReportDescriptorParser.parse(fixture.bytes)
+    let layout = try #require(parsed.report(type: .input, id: 1))
+    var rng = SplitMix64(seed: 9)
+    var values = ReportEncoder.randomElements(layout, rng: &rng)
+    ReportEncoder.stepRelative(&values, layout: layout, rng: &rng)
+    for _ in 0..<50 {
+      #expect((-3...3).contains(values[1][0]))
+      ReportEncoder.mutate(&values, layout: layout, rng: &rng)
+    }
+  }
+}

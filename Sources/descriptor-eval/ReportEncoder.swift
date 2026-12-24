@@ -22,21 +22,25 @@ enum ReportEncoder {
     }
   }
 
-  /// 1〜2 個の要素を変える。相対値のフィールドは毎回小さな値か 0 にする（ダイヤルの回転のように）。
-  static func mutate(_ values: inout [[Int64]], layout: ReportLayout, rng: inout SplitMix64) {
-    let fields = valueFields(layout)
-    for (i, field) in fields.enumerated() where field.isRelative {
+  /// 相対値のフィールドを、ダイヤルの数クリック分のような小さな値（-3〜3）にする。
+  static func stepRelative(_ values: inout [[Int64]], layout: ReportLayout, rng: inout SplitMix64) {
+    for (i, field) in valueFields(layout).enumerated() where field.isRelative {
+      let range = valueRange(field)
       for j in values[i].indices {
-        let range = valueRange(field)
         let step = Int64(rng.next() % 7) - 3
         values[i][j] = min(max(step, range.lowerBound), range.upperBound)
       }
     }
-    let changes = 1 + Int(rng.next() % 2)
-    for _ in 0..<changes {
-      guard !fields.isEmpty else { return }
-      let i = Int(rng.next() % UInt64(fields.count))
-      guard !values[i].isEmpty else { continue }
+  }
+
+  /// 次のパケットに進める。相対値は毎回小さな値にし、絶対値の要素を 1〜2 個変える。
+  static func mutate(_ values: inout [[Int64]], layout: ReportLayout, rng: inout SplitMix64) {
+    stepRelative(&values, layout: layout, rng: &rng)
+    let fields = valueFields(layout)
+    let absolute = fields.indices.filter { !fields[$0].isRelative && !values[$0].isEmpty }
+    guard !absolute.isEmpty else { return }
+    for _ in 0..<(1 + Int(rng.next() % 2)) {
+      let i = absolute[Int(rng.next() % UInt64(absolute.count))]
       let j = Int(rng.next() % UInt64(values[i].count))
       values[i][j] = randomValue(fields[i], rng: &rng)
     }
@@ -67,8 +71,18 @@ enum ReportEncoder {
     return low <= high ? low...high : representable
   }
 
-  private static func randomValue(_ field: ReportField, rng: inout SplitMix64) -> Int64 {
+  /// 乱数で選ぶ範囲。実際のデバイスで 32 ビットの全範囲の値が次々に来ることはまずないので、
+  /// 幅の広いフィールドは 16 ビット程度に収める。数十億の値の足し算のような、HID の理解と
+  /// 関係のない計算力を測ってしまわないようにするため。
+  static func realisticRange(_ field: ReportField) -> ClosedRange<Int64> {
     let range = valueRange(field)
+    let low = max(range.lowerBound, field.isSigned ? -32_768 : range.lowerBound)
+    let high = min(range.upperBound, field.isSigned ? 32_767 : low + 65_535)
+    return low <= high ? low...high : range
+  }
+
+  private static func randomValue(_ field: ReportField, rng: inout SplitMix64) -> Int64 {
+    let range = realisticRange(field)
     let width = UInt64(range.upperBound - range.lowerBound) + 1
     return range.lowerBound + Int64(rng.next() % width)
   }
