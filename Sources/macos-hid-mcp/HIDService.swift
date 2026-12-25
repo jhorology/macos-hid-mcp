@@ -14,16 +14,13 @@ private let ioReturnNotPrivileged = IOReturn(bitPattern: 0xE000_02C1)
 /// デバイスは操作のたびに Registry Entry ID から IOHIDDevice を作り直す。
 /// dispatch queue に一度 Activate したデバイスは Cancel 後に再利用できないため。
 actor HIDService: HIDProviding {
-  private let manager: IOHIDManager
-
-  init() {
-    manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+  func listDevices(filter: DeviceFilter) async -> [HIDDeviceInfo] {
+    // Manager はランループに載せないと接続・切断の通知を受けず、
+    // SetDeviceMatching 時点の一覧を返し続けるので、呼び出しごとに作り直す。
+    let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     // IOHIDManagerOpen はキーボードも開いて入力監視の許可を求めてしまうので呼ばない。
     // 列挙だけなら Open しなくても CopyDevices できる。
     IOHIDManagerSetDeviceMatching(manager, nil)
-  }
-
-  func listDevices(filter: DeviceFilter) async -> [HIDDeviceInfo] {
     guard let set = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else { return [] }
     return set.compactMap(Self.info(of:)).filter(filter.matches).sorted {
       ($0.vendorID ?? 0, $0.productID ?? 0, $0.deviceID) < (
